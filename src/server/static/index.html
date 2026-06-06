@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Tony — Dog Daycare Assistant</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --border: #2a2d3e;
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --accent: #6366f1;
+    --green: #22c55e;
+    --yellow: #eab308;
+    --red: #ef4444;
+    --orange: #f97316;
+    --blue: #38bdf8;
+    --purple: #a78bfa;
+  }
+
+  html, body { height: 100%; font-family: 'Inter', system-ui, sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+
+  /* ── Layout ─────────────────────────────────────────────── */
+  #app { display: flex; flex-direction: column; height: 100vh; }
+
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 12px 20px; background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 16px; font-weight: 600; }
+  #session-box { font-size: 12px; color: var(--muted); margin-left: auto; }
+  #session-box code { color: var(--accent); font-family: monospace; }
+  #conn-status { font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  #conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  #conn-dot.connected { background: var(--green); }
+
+  #panels { display: flex; flex: 1; overflow: hidden; }
+
+  /* ── Chat panel ─────────────────────────────────────────── */
+  #chat-panel {
+    flex: 1; display: flex; flex-direction: column;
+    border-right: 1px solid var(--border);
+  }
+  #messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+
+  .msg { max-width: 80%; padding: 10px 14px; border-radius: 12px; line-height: 1.5; }
+  .msg.user { background: var(--accent); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .msg.assistant { background: var(--surface); border: 1px solid var(--border); align-self: flex-start; border-bottom-left-radius: 4px; }
+  .msg.assistant.partial { border-color: var(--yellow); opacity: 0.8; }
+  .msg.assistant.partial::after { content: ' [interrupted]'; color: var(--yellow); font-size: 11px; }
+  .msg.tool { background: #0f2a1a; border: 1px solid #1a4a2e; color: #4ade80; font-family: monospace; font-size: 12px; align-self: flex-start; }
+  .msg.monitor-correction { background: #2a1a0f; border: 1px solid #4a2e1a; border-left: 3px solid var(--orange); }
+
+  #streaming-bubble {
+    margin: 0 20px 0; padding: 10px 14px;
+    background: var(--surface); border: 1px dashed var(--accent);
+    border-radius: 12px; border-bottom-left-radius: 4px;
+    color: var(--text); line-height: 1.5;
+    display: none;
+  }
+  #streaming-bubble.active { display: block; }
+  #streaming-cursor { display: inline-block; width: 2px; height: 14px; background: var(--accent); margin-left: 2px; animation: blink 0.8s steps(1) infinite; vertical-align: middle; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ── Input ──────────────────────────────────────────────── */
+  #input-area {
+    display: flex; gap: 8px; padding: 12px 20px;
+    border-top: 1px solid var(--border); background: var(--surface);
+  }
+  #input {
+    flex: 1; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 12px; color: var(--text); font-size: 14px;
+    outline: none;
+  }
+  #input:focus { border-color: var(--accent); }
+  button {
+    padding: 8px 16px; border-radius: 8px; border: none;
+    background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; font-weight: 500;
+  }
+  button:hover { opacity: 0.85; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  #btn-new { background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
+
+  /* ── Event log panel ────────────────────────────────────── */
+  #event-panel {
+    width: 420px; display: flex; flex-direction: column;
+    background: var(--bg);
+  }
+  #event-panel-header {
+    padding: 10px 16px; background: var(--surface);
+    border-bottom: 1px solid var(--border); font-size: 12px;
+    color: var(--muted); font-weight: 600; letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  #events {
+    flex: 1; overflow-y: auto; padding: 8px;
+    font-family: monospace; font-size: 11px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .ev {
+    padding: 4px 8px; border-radius: 4px;
+    display: flex; gap: 6px; align-items: flex-start;
+    color: var(--muted);
+  }
+  .ev .icon { flex-shrink: 0; width: 16px; text-align: center; }
+  .ev .body { flex: 1; word-break: break-all; }
+  .ev .seq { color: #374151; flex-shrink: 0; }
+
+  .ev.user_message        { color: #818cf8; }
+  .ev.barge_in_detected   { color: var(--red); background: #1a0a0a; }
+  .ev.agent_generation_started  { color: var(--green); }
+  .ev.agent_speech_delta  { color: #475569; }
+  .ev.agent_speech_completed    { color: var(--green); }
+  .ev.agent_generation_cancelled { color: var(--red); }
+  .ev.agent_message_committed   { color: #60a5fa; }
+  .ev.tool_call_requested { color: var(--yellow); }
+  .ev.tool_result_received { color: var(--green); }
+  .ev.monitor_started     { color: #7c3aed; }
+  .ev.monitor_completed   { color: var(--purple); }
+  .ev.monitor_message     { color: var(--orange); background: #1a0f00; }
+  .ev.session_started, .ev.session_resumed { color: var(--blue); }
+  .ev.stale               { opacity: 0.4; text-decoration: line-through; }
+
+  #suggestions { display: flex; gap: 6px; padding: 8px 20px 0; flex-wrap: wrap; }
+  .suggestion { padding: 4px 10px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); cursor: pointer; font-size: 12px; }
+  .suggestion:hover { border-color: var(--accent); color: var(--text); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>🐾 Tony — Dog Daycare Assistant</h1>
+    <div id="conn-status"><span id="conn-dot"></span><span id="conn-label">Disconnected</span></div>
+    <div id="session-box">Session: <code id="sid-display">—</code></div>
+  </header>
+
+  <div id="panels">
+    <!-- ── Chat panel ──────────────────────────────────────── -->
+    <div id="chat-panel">
+      <div id="messages">
+        <div style="text-align:center;color:var(--muted);font-size:12px;margin-top:40px">
+          Starting session…
+        </div>
+      </div>
+      <div id="streaming-bubble"><span id="streaming-text"></span><span id="streaming-cursor"></span></div>
+
+      <div id="suggestions">
+        <span class="suggestion" onclick="sendSuggestion(this)">What are your hours?</span>
+        <span class="suggestion" onclick="sendSuggestion(this)">What vaccines are required?</span>
+        <span class="suggestion" onclick="sendSuggestion(this)">I want to book boarding for Rex</span>
+        <span class="suggestion" onclick="sendSuggestion(this)">Can you board my cat?</span>
+        <span class="suggestion" onclick="sendSuggestion(this)">Is there availability this week?</span>
+      </div>
+
+      <div id="input-area">
+        <input id="input" type="text" placeholder="Ask Tony something…" autocomplete="off" />
+        <button id="btn-send" onclick="sendMessage()" disabled>Send</button>
+        <button id="btn-new" onclick="newSession()">New session</button>
+      </div>
+    </div>
+
+    <!-- ── Event log panel ────────────────────────────────── -->
+    <div id="event-panel">
+      <div id="event-panel-header">Event Log (debug)</div>
+      <div id="events"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const EVENT_ICONS = {
+  session_started: '🟢', session_resumed: '🔄', session_closed: '🔴',
+  user_message: '👤', barge_in_detected: '⚡',
+  agent_generation_started: '▶', agent_speech_delta: '·',
+  agent_speech_completed: '✓', agent_generation_cancelled: '✖',
+  agent_message_committed: '💬', tool_call_requested: '🔧',
+  tool_result_received: '📦', monitor_started: '👁',
+  monitor_completed: '🔍', monitor_message: '⚠',
+};
+
+let ws = null;
+let sessionId = null;
+let currentGenId = null;
+let streamingText = '';
+let reconnectTimer = null;
+
+const $ = id => document.getElementById(id);
+
+// ── WebSocket ──────────────────────────────────────────────
+function connect(sid) {
+  sessionId = sid;
+  $('sid-display').textContent = sid.slice(0, 12) + '…';
+
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws/${sid}`);
+
+  ws.onopen = () => {
+    $('conn-dot').className = 'connected';
+    $('conn-label').textContent = 'Connected';
+    $('btn-send').disabled = false;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  };
+
+  ws.onmessage = e => handleEvent(JSON.parse(e.data));
+
+  ws.onclose = () => {
+    $('conn-dot').className = '';
+    $('conn-label').textContent = 'Reconnecting…';
+    $('btn-send').disabled = true;
+    reconnectTimer = setTimeout(() => connect(sessionId), 2000);
+  };
+
+  ws.onerror = () => {
+    $('conn-label').textContent = 'Error';
+  };
+
+  $('input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') sendMessage();
+  });
+}
+
+// ── Event handler ──────────────────────────────────────────
+function handleEvent(ev) {
+  logEvent(ev);
+  const t = ev.event_type;
+
+  if (t === 'session_resumed') {
+    clearMessages();
+    const history = ev.payload.history || [];
+    history.forEach(m => {
+      if (m.role === 'user') appendMessage('user', m.text);
+      else if (m.role === 'assistant') appendMessage('assistant', m.text, m.partial);
+    });
+    appendSystemNote(`Session resumed · ${history.length} messages restored`);
+  }
+
+  else if (t === 'session_started') {
+    clearMessages();
+    appendSystemNote('New session started');
+  }
+
+  else if (t === 'user_message') {
+    appendMessage('user', ev.payload.text);
+  }
+
+  else if (t === 'barge_in_detected') {
+    // Flash the streaming bubble red briefly
+    $('streaming-bubble').style.borderColor = 'var(--red)';
+    setTimeout(() => { $('streaming-bubble').style.borderColor = ''; }, 600);
+    appendSystemNote('⚡ Barge-in — generation cancelled');
+  }
+
+  else if (t === 'agent_generation_started') {
+    currentGenId = ev.payload.generation_id;
+    streamingText = '';
+    $('streaming-text').textContent = '';
+    $('streaming-bubble').className = 'active';
+  }
+
+  else if (t === 'agent_speech_delta') {
+    if (ev.payload.generation_id === currentGenId) {
+      streamingText += ev.payload.text;
+      $('streaming-text').textContent = streamingText;
+      $('streaming-bubble').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  else if (t === 'agent_generation_cancelled') {
+    $('streaming-bubble').className = '';
+    currentGenId = null;
+  }
+
+  else if (t === 'agent_message_committed') {
+    $('streaming-bubble').className = '';
+    currentGenId = null;
+    appendMessage('assistant', ev.payload.text, ev.payload.partial);
+    streamingText = '';
+    $('messages').scrollTop = $('messages').scrollHeight;
+  }
+
+  else if (t === 'tool_call_requested') {
+    appendMessage('tool', `→ ${ev.payload.tool}(${JSON.stringify(ev.payload.input)})`);
+  }
+
+  else if (t === 'tool_result_received') {
+    appendMessage('tool', `← ${ev.payload.result.answer}`);
+  }
+
+  else if (t === 'monitor_message') {
+    appendMessage('monitor-correction', ev.payload.text);
+  }
+}
+
+// ── DOM helpers ────────────────────────────────────────────
+function appendMessage(role, text, partial = false) {
+  const div = document.createElement('div');
+  div.className = `msg ${role}${partial ? ' partial' : ''}`;
+  div.textContent = text;
+  $('messages').appendChild(div);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+function appendSystemNote(text) {
+  const div = document.createElement('div');
+  div.style.cssText = 'text-align:center;color:var(--muted);font-size:11px;padding:4px 0';
+  div.textContent = text;
+  $('messages').appendChild(div);
+}
+
+function clearMessages() {
+  $('messages').innerHTML = '';
+}
+
+function logEvent(ev) {
+  const t = ev.event_type;
+  const icon = EVENT_ICONS[t] || '•';
+  const div = document.createElement('div');
+  div.className = `ev ${t}${ev.payload?.stale ? ' stale' : ''}`;
+
+  const payload = { ...ev.payload };
+  // Trim noisy history from resumed event display
+  delete payload.history;
+  const body = Object.keys(payload).length
+    ? ' ' + JSON.stringify(payload).slice(0, 120)
+    : '';
+
+  div.innerHTML = `
+    <span class="seq">#${ev.seq || '-'}</span>
+    <span class="icon">${icon}</span>
+    <span class="body">${t}${body}</span>
+  `;
+  $('events').appendChild(div);
+  $('events').scrollTop = $('events').scrollHeight;
+}
+
+// ── Actions ────────────────────────────────────────────────
+function sendMessage() {
+  const text = $('input').value.trim();
+  if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'user_message', text }));
+  $('input').value = '';
+}
+
+function sendSuggestion(el) {
+  $('input').value = el.textContent;
+  sendMessage();
+}
+
+function newSession() {
+  if (ws) ws.close();
+  const sid = crypto.randomUUID();
+  localStorage.setItem('tony_session', sid);
+  connect(sid);
+}
+
+// ── Boot ───────────────────────────────────────────────────
+(function boot() {
+  const saved = localStorage.getItem('tony_session') || crypto.randomUUID();
+  localStorage.setItem('tony_session', saved);
+  connect(saved);
+})();
+</script>
+</body>
+</html>
